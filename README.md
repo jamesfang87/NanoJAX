@@ -51,7 +51,7 @@ NanoJAX uses a fast C++ core wrapped around a familiar and convenient Python API
 | MLP | **0.4388** | 0.4412 | **0.99x** |
 | CNN | **8.58** | 12.23 | **0.70x** |
 | MLP Autoencoder | 0.9882 | **0.5081** | 1.94x |
-| LayerNorm/GELU MLP (64→128→64→10) | **0.0568** | 0.0623 | **0.91x** |
+| LayerNorm/GELU MLP | **0.0568** | 0.0623 | **0.91x** |
 | Transformer (MHA + FFN) | 0.2572 | **0.2066** | 1.24x |
 
 ### Inference
@@ -69,10 +69,10 @@ NanoJAX uses a fast C++ core wrapped around a familiar and convenient Python API
 | Model | Nano metric | Torch metric |
 | --- | ---: | ---: |
 | MLP | 95.15% | 94.82% |
-| MNIST CNN (2×Conv2D) | 98.22% | 97.72% |
-| MNIST autoencoder (784→128→32→128→784) | 0.0643 | 0.0645 |
-| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 59.77% | 58.45% |
-| Synthetic Transformer (MHA + FFN) | 85.60% | 78.96% |
+| CNN | 98.22% | 97.72% |
+| MLP Autoencoder | 0.0643 | 0.0645 |
+| LayerNorm/GELU MLP | 59.77% | 58.45% |
+| Transformer (MHA + FFN) | 85.60% | 78.96% |
 
 ### Environment details
 
