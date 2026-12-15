@@ -1,5 +1,5 @@
 # NanoJAX
-NanoJAX is an autodiff (automatic differentiation) library for Python supporting hardware acceleration using both BLAS and CUDA. It uses a C++ core to support fast autodiff while maintaining the flexibility, simplicity, and development speed of Python. In addition, there is also a small machine learning library featuring certain layers like MLPs, CNNs, and activation functions such as ReLU, Sigmoid, and more.
+NanoJAX is an autodiff (automatic differentiation) and neural network library for Python. 
 
 # Introduction
 The syntax of NanoJAX is very similar compared to JAX:
@@ -29,6 +29,40 @@ Like in JAX, `grad()` can also easily be nested to calculate higher order deriva
 ddf = grad(grad(f));
 g = df(3.0);
 ```
+
+# Performance
+
+On certain benchmarks, NanoJAX can match or exceed the performance of PyTorch. 
+
+| Model | Params | LR / batch | Nano train s/ep | Torch train s/ep | Nano/Torch | Nano infer ms | Torch infer ms | Nano/Torch | Nano metric | Torch metric |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MNIST MLP (784→128→10) | 101,770 | 0.1 / 128 | 0.2392 | 0.3658 | 0.65x | 0.042 | 0.059 | 0.71x | 95.70% | 95.58% |
+| MNIST deep MLP (784→256→128→10) | 235,146 | 0.05 / 128 | 0.4388 | 0.4412 | 0.99x | 0.081 | 0.111 | 0.73x | 95.15% | 94.82% |
+| MNIST CNN (2×Conv2D) | 32,618 | 0.1 / 128 | 8.58 | 12.23 | 0.70x | 6.529 | 12.118 | 0.54x | 98.22% | 97.72% |
+| MNIST autoencoder (784→128→32→128→784) | 209,968 | 0.05 / 128 | 0.9882 | 0.5081 | 1.94x | 0.091 | 0.188 | 0.48x | 0.0643 | 0.0645 |
+| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | 0.05 / 128 | 0.0568 | 0.0623 | 0.91x | 0.288 | 0.154 | 1.87x | 59.77% | 58.45% |
+| Synthetic Transformer (MHA + FFN) | 2,292 | 0.02 / 64 | 0.2572 | 0.2066 | 1.24x | 0.546 | 0.458 | 1.19x | 85.60% | 78.96% |
+| Results for six common architectures trained with SGD on identical data. Each row reports the median of five timed epochs (after one warm-up epoch) and median forward-only inference time per batch. `Nano/Torch` below 1.0 means NanoJAX is faster. Classification metrics are test accuracy; the autoencoder metric is test MSE. All NanoJAX/PyTorch model pairs have identical parameter counts. |
+
+
+For information about the environment and versions, please see the following table
+On the following environment, we achieve 
+
+| Item | Value |
+| --- | --- |
+| CPU | Apple M2 Pro |
+| OS / machine | macOS-27.0.1-arm64-arm-64bit-Mach-O (arm64) |
+| Python | 3.14.7 |
+| NanoJAX | 0.1.0 |
+| NanoJAX BLAS | Apple Accelerate (CBLAS, ACCELERATE_NEW_LAPACK) |
+| NumPy | 2.5.4 |
+| NumPy BLAS | accelerate |
+| JAX / jaxlib | 0.12.0.1 / 0.12.0.1 |
+| PyTorch | 2.15.0 |
+| nanobind | 3.1.0 |
+| Meson / Ninja | 1.10.2 / 1.13.2 |
+| Compiler | Apple clang version 21.0.0 (clang-2100.3.34.2) |
+| Threads pinned | 4 |
 
 
 # Notes
