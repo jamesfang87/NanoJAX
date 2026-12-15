@@ -36,89 +36,47 @@ On certain benchmarks, NanoJAX can match or exceed the performance of PyTorch. I
 
 ### Model Setup
 
-
-
 | Model | Params | LR / batch |
-
 | --- | ---: | ---: |
-
 | MNIST MLP (784→128→10) | 101,770 | 0.1 / 128 |
-
 | MNIST deep MLP (784→256→128→10) | 235,146 | 0.05 / 128 |
-
 | MNIST CNN (2×Conv2D) | 32,618 | 0.1 / 128 |
-
 | MNIST autoencoder (784→128→32→128→784) | 209,968 | 0.05 / 128 |
-
 | Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | 0.05 / 128 |
-
 | Synthetic Transformer (MHA + FFN) | 2,292 | 0.02 / 64 |
-
-
 
 ### Training
 
-
-
 | Model | Nano train s/ep | Torch train s/ep | Nano/Torch |
-
 | --- | ---: | ---: | ---: |
-
 | MNIST MLP (784→128→10) | **0.2392** | 0.3658 | **0.65x** |
-
 | MNIST deep MLP (784→256→128→10) | **0.4388** | 0.4412 | **0.99x** |
-
 | MNIST CNN (2×Conv2D) | **8.58** | 12.23 | **0.70x** |
-
 | MNIST autoencoder (784→128→32→128→784) | 0.9882 | **0.5081** | 1.94x |
-
 | Synthetic LayerNorm/GELU MLP (64→128→64→10) | **0.0568** | 0.0623 | **0.91x** |
-
 | Synthetic Transformer (MHA + FFN) | 0.2572 | **0.2066** | 1.24x |
-
-
 
 ### Inference
 
-
-
 | Model | Nano infer ms | Torch infer ms | Nano/Torch |
-
 | --- | ---: | ---: | ---: |
-
 | MNIST MLP (784→128→10) | **0.042** | 0.059 | **0.71x** |
-
 | MNIST deep MLP (784→256→128→10) | **0.081** | 0.111 | **0.73x** |
-
 | MNIST CNN (2×Conv2D) | **6.529** | 12.118 | **0.54x** |
-
 | MNIST autoencoder (784→128→32→128→784) | **0.091** | 0.188 | **0.48x** |
-
 | Synthetic LayerNorm/GELU MLP (64→128→64→10) | 0.288 | **0.154** | 1.87x |
-
 | Synthetic Transformer (MHA + FFN) | 0.546 | **0.458** | 1.19x |
-
-
 
 ### Correctness / Metrics
 
-
-
 | Model | Nano metric | Torch metric |
-
 | --- | ---: | ---: |
-
-| MNIST MLP (784→128→10) | **95.70%** | 95.58% |
-
-| MNIST deep MLP (784→256→128→10) | **95.15%** | 94.82% |
-
-| MNIST CNN (2×Conv2D) | **98.22%** | 97.72% |
-
-| MNIST autoencoder (784→128→32→128→784) | **0.0643** | 0.0645 |
-
-| Synthetic LayerNorm/GELU MLP (64→128→64→10) | **59.77%** | 58.45% |
-
-| Synthetic Transformer (MHA + FFN) | **85.60%** | 78.96% |
+| MNIST MLP (784→128→10) | 95.70% | 95.58% |
+| MNIST deep MLP (784→256→128→10) | 95.15% | 94.82% |
+| MNIST CNN (2×Conv2D) | 98.22% | 97.72% |
+| MNIST autoencoder (784→128→32→128→784) | 0.0643 | 0.0645 |
+| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 59.77% | 58.45% |
+| Synthetic Transformer (MHA + FFN) | 85.60% | 78.96% |
 
 ### Environment details
 
