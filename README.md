@@ -36,14 +36,14 @@ On certain benchmarks, NanoJAX can match or exceed the performance of PyTorch. I
 
 ### Model Setup
 
-| Model | Params | LR / batch |
-| --- | ---: | ---: |
-| MNIST MLP (784→128→10) | 101,770 | 0.1 / 128 |
-| MNIST deep MLP (784→256→128→10) | 235,146 | 0.05 / 128 |
-| MNIST CNN (2×Conv2D) | 32,618 | 0.1 / 128 |
-| MNIST autoencoder (784→128→32→128→784) | 209,968 | 0.05 / 128 |
-| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | 0.05 / 128 |
-| Synthetic Transformer (MHA + FFN) | 2,292 | 0.02 / 64 |
+| Model | Params | LR | Batch |
+| --- | ---: | ---: | ---: |
+| MNIST MLP (784→128→10) | 101,770 | 0.1 | 128 |
+| MNIST deep MLP (784→256→128→10) | 235,146 | 0.05 | 128 |
+| MNIST CNN (2×Conv2D) | 32,618 | 0.1 | 128 |
+| MNIST autoencoder (784→128→32→128→784) | 209,968 | 0.05 | 128 |
+| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | 0.05 | 128 |
+| Synthetic Transformer (MHA + FFN) | 2,292 | 0.02 | 64 |
 
 ### Training
 
