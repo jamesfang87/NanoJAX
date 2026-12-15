@@ -32,21 +32,42 @@ g = df(3.0);
 
 # Performance
 
-On certain benchmarks, NanoJAX can match or exceed the performance of PyTorch. 
+On certain benchmarks, NanoJAX can match or exceed the performance of PyTorch. In the following tables, we trained 6 common ML models using the SGD optimizer and measured median time.
 
-| Model | Params | LR / batch | Nano train s/ep | Torch train s/ep | Nano/Torch | Nano infer ms | Torch infer ms | Nano/Torch | Nano metric | Torch metric |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| MNIST MLP (784→128→10) | 101,770 | 0.1 / 128 | 0.2392 | 0.3658 | 0.65x | 0.042 | 0.059 | 0.71x | 95.70% | 95.58% |
-| MNIST deep MLP (784→256→128→10) | 235,146 | 0.05 / 128 | 0.4388 | 0.4412 | 0.99x | 0.081 | 0.111 | 0.73x | 95.15% | 94.82% |
-| MNIST CNN (2×Conv2D) | 32,618 | 0.1 / 128 | 8.58 | 12.23 | 0.70x | 6.529 | 12.118 | 0.54x | 98.22% | 97.72% |
-| MNIST autoencoder (784→128→32→128→784) | 209,968 | 0.05 / 128 | 0.9882 | 0.5081 | 1.94x | 0.091 | 0.188 | 0.48x | 0.0643 | 0.0645 |
-| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | 0.05 / 128 | 0.0568 | 0.0623 | 0.91x | 0.288 | 0.154 | 1.87x | 59.77% | 58.45% |
-| Synthetic Transformer (MHA + FFN) | 2,292 | 0.02 / 64 | 0.2572 | 0.2066 | 1.24x | 0.546 | 0.458 | 1.19x | 85.60% | 78.96% |
-| Results for six common architectures trained with SGD on identical data. Each row reports the median of five timed epochs (after one warm-up epoch) and median forward-only inference time per batch. `Nano/Torch` below 1.0 means NanoJAX is faster. Classification metrics are test accuracy; the autoencoder metric is test MSE. All NanoJAX/PyTorch model pairs have identical parameter counts. |
+### Training
 
+| Model | Params | LR / batch | Nano train s/ep | Torch train s/ep | Nano/Torch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MNIST MLP (784→128→10) | 101,770 | 0.1 / 128 | **0.2392** | 0.3658 | **0.65x** |
+| MNIST deep MLP (784→256→128→10) | 235,146 | 0.05 / 128 | **0.4388** | 0.4412 | **0.99x** |
+| MNIST CNN (2×Conv2D) | 32,618 | 0.1 / 128 | **8.58** | 12.23 | **0.70x** |
+| MNIST autoencoder (784→128→32→128→784) | 209,968 | 0.05 / 128 | 0.9882 | 0.5081 | 1.94x |
+| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | 0.05 / 128 | **0.0568** | 0.0623 | **0.91x** |
+| Synthetic Transformer (MHA + FFN) | 2,292 | 0.02 / 64 | 0.2572 | 0.2066 | 1.24x |
 
-For information about the environment and versions, please see the following table
-On the following environment, we achieve 
+### Inference
+
+| Model | Params | Nano infer ms | Torch infer ms | Nano/Torch |
+| --- | ---: | ---: | ---: | ---: |
+| MNIST MLP (784→128→10) | 101,770 | **0.042** | 0.059 | **0.71x** |
+| MNIST deep MLP (784→256→128→10) | 235,146 | **0.081** | 0.111 | **0.73x** |
+| MNIST CNN (2×Conv2D) | 32,618 | **6.529** | 12.118 | **0.54x** |
+| MNIST autoencoder (784→128→32→128→784) | 209,968 | **0.091** | 0.188 | **0.48x** |
+| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | 0.288 | 0.154 | 1.87x |
+| Synthetic Transformer (MHA + FFN) | 2,292 | 0.546 | 0.458 | 1.19x |
+
+### Correctness / Metrics
+
+| Model | Params | Nano metric | Torch metric |
+| --- | ---: | ---: | ---: |
+| MNIST MLP (784→128→10) | 101,770 | **95.70%** | 95.58% |
+| MNIST deep MLP (784→256→128→10) | 235,146 | **95.15%** | 94.82% |
+| MNIST CNN (2×Conv2D) | 32,618 | **98.22%** | 97.72% |
+| MNIST autoencoder (784→128→32→128→784) | 209,968 | **0.0643** | 0.0645 |
+| Synthetic LayerNorm/GELU MLP (64→128→64→10) | 17,610 | **59.77%** | 58.45% |
+| Synthetic Transformer (MHA + FFN) | 2,292 | **85.60%** | 78.96% |
+
+### Environment details
 
 | Item | Value |
 | --- | --- |
@@ -63,7 +84,6 @@ On the following environment, we achieve
 | Meson / Ninja | 1.10.2 / 1.13.2 |
 | Compiler | Apple clang version 21.0.0 (clang-2100.3.34.2) |
 | Threads pinned | 4 |
-
 
 # Notes
 Everything else is implemented except for CUDA support; I forgot to bring my system with CUDA to college, so hardware acceleration with CUDA will likely have to wait until the next time I go home, since I do not have access to a system with CUDA installed. 
