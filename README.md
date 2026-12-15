@@ -30,9 +30,9 @@ ddf = grad(grad(f));
 g = df(3.0);
 ```
 
-# Performance
+# Technical Details
 
-On certain benchmarks, NanoJAX can match or exceed the performance of PyTorch. In the following tables, we trained 6 common ML models using the SGD optimizer and measured the median training/inference time. 
+NanoJAX uses a fast C++ core wrapped around a familiar and convenient Python API. This results in NanoJAX being able to match or exceed the performance of PyTorch for certain benchmarks. In the following tables, we trained 6 common ML models (see Tab. 1) using the SGD optimizer and measured the median training/inference time.
 
 ### Model Setup
 
