@@ -42,10 +42,10 @@ class MLP(Module):
     def forward(self, x: nj.Tensor) -> nj.Tensor:
         if self.bias is None:
             return x @ self.weight
-        return x @ self.weight + self.bias
+        return nj.addmm(self.bias, x, self.weight)
 
     @staticmethod
     def apply(params: MLPParams, x: nj.Tensor) -> nj.Tensor:
         if params.b is None:
             return x @ params.w
-        return x @ params.w + params.b
+        return nj.addmm(params.b, x, params.w)

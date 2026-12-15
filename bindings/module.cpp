@@ -181,6 +181,22 @@ template <typename F> PyTensor visit_binary(const PyTensor& a, const PyTensor& b
         a.value, b.value);
 }
 
+template <typename F>
+PyTensor visit_ternary(const PyTensor& a, const PyTensor& b, const PyTensor& c, F fn) {
+    return std::visit(
+        [&](const auto& x, const auto& y, const auto& z) -> PyTensor {
+            using X = std::decay_t<decltype(x)>;
+            using Y = std::decay_t<decltype(y)>;
+            using Z = std::decay_t<decltype(z)>;
+            if constexpr (!std::is_same_v<X, Y> || !std::is_same_v<X, Z>) {
+                throw std::invalid_argument{"operands must have the same dtype"};
+            } else {
+                return fn(x, y, z);
+            }
+        },
+        a.value, b.value, c.value);
+}
+
 template <typename F> PyTensor visit_scalar(const PyTensor& tensor, nb::handle scalar, F fn) {
     return std::visit(
         [&](const auto& x) -> PyTensor {
@@ -377,6 +393,57 @@ PyTensor op_sigmoid(const PyTensor& a) {
 }
 PyTensor op_tanh(const PyTensor& a) {
     return visit_unary(a, [](const auto& x) { return tanh(x); });
+}
+PyTensor op_gelu(const PyTensor& a) {
+    return std::visit(
+        [&](const auto& x) -> PyTensor {
+            using X = std::decay_t<decltype(x)>;
+            using dtype = element_t<X>;
+            if constexpr (std::is_same_v<dtype, float> || std::is_same_v<dtype, double>) {
+                return PyTensor{gelu(x)};
+            } else {
+                throw std::invalid_argument{"gelu needs a floating dtype"};
+            }
+        },
+        a.value);
+}
+PyTensor op_addmm(const PyTensor& bias, const PyTensor& x, const PyTensor& weight) {
+    return visit_ternary(
+        bias, x, weight, [&](const auto& b, const auto& xx, const auto& ww) -> PyTensor {
+            using X = std::decay_t<decltype(xx)>;
+            using dtype = element_t<X>;
+            if constexpr (std::is_same_v<dtype, float> || std::is_same_v<dtype, double>) {
+                return PyTensor{addmm(b, xx, ww)};
+            } else {
+                throw std::invalid_argument{"addmm needs a floating dtype"};
+            }
+        });
+}
+PyTensor op_softmax(const PyTensor& a, size_t axis) {
+    return std::visit(
+        [&](const auto& x) -> PyTensor {
+            using X = std::decay_t<decltype(x)>;
+            using dtype = element_t<X>;
+            if constexpr (std::is_same_v<dtype, float> || std::is_same_v<dtype, double>) {
+                return PyTensor{softmax(x, axis)};
+            } else {
+                throw std::invalid_argument{"softmax needs a floating dtype"};
+            }
+        },
+        a.value);
+}
+PyTensor op_layer_norm(const PyTensor& x, const PyTensor& weight, const PyTensor& bias,
+                       double eps) {
+    return visit_ternary(
+        x, weight, bias, [&](const auto& xx, const auto& ww, const auto& bb) -> PyTensor {
+            using X = std::decay_t<decltype(xx)>;
+            using dtype = element_t<X>;
+            if constexpr (std::is_same_v<dtype, float> || std::is_same_v<dtype, double>) {
+                return PyTensor{layer_norm(xx, ww, bb, static_cast<dtype>(eps))};
+            } else {
+                throw std::invalid_argument{"layer_norm needs a floating dtype"};
+            }
+        });
 }
 PyTensor op_pow(const PyTensor& a, nb::handle exponent) {
     return visit_scalar(a, exponent, [](const auto& x, const auto& v) { return pow(x, v); });
@@ -822,6 +889,7 @@ NB_MODULE(_tensor, t) {
         .def("relu", &op_relu)
         .def("sigmoid", &op_sigmoid)
         .def("tanh", &op_tanh)
+        .def("gelu", &op_gelu)
         .def("pow", &op_pow)
         .def("__abs__", &op_abs)
         .def("__pow__", &op_pow)
@@ -875,6 +943,13 @@ NB_MODULE(_tensor, t) {
     t.def("relu", &op_relu);
     t.def("sigmoid", &op_sigmoid);
     t.def("tanh", &op_tanh);
+    t.def("gelu", &op_gelu);
+    t.def("addmm", &op_addmm, nb::arg("bias"), nb::arg("x"), nb::arg("weight"));
+    t.def("softmax", &op_softmax, nb::arg("tensor"), nb::arg("axis"));
+    t.def(
+        "layer_norm",
+        &op_layer_norm,
+        nb::arg("x"), nb::arg("weight"), nb::arg("bias"), nb::arg("eps") = 1e-5);
 
     t.def(
         "matmul",

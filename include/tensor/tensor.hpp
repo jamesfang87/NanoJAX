@@ -948,14 +948,15 @@ class Tensor {
      *       before it is read, so no indeterminate value escapes.
      */
     template <typename Op> Tensor<dtype> map(Op op) const {
-        auto storage = std::make_shared<Storage<dtype>>(numel());
+        const size_t count = numel();
+        auto storage = std::make_shared<Storage<dtype>>(count);
         Tensor result{storage, shape_};
 
         const dtype* src = storage_->data() + offset_;
         dtype* dst = result.data();
 
         if (is_contiguous()) {
-            for (size_t i = 0; i < numel(); ++i) {
+            for (size_t i = 0; i < count; ++i) {
                 dst[i] = op(src[i]);
             }
             return result;
@@ -963,7 +964,7 @@ class Tensor {
 
         boost::container::small_vector<size_t, 4> idx(ndim(), 0);
         size_t src_offset = 0;
-        for (size_t linear = 0; linear < numel(); ++linear) {
+        for (size_t linear = 0; linear < count; ++linear) {
             dst[linear] = op(src[src_offset]);
 
             for (size_t dim = ndim(); dim-- > 0;) {

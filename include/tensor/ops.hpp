@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <tuple>
 #include <type_traits>
 
 #if defined(NANOJAX_HAVE_CBLAS)
@@ -657,7 +658,8 @@ Tensor<dtype> scatter(const Tensor<dtype>& g, std::span<const size_t> full_shape
             dst_extent *= full_shape[d];
         }
 
-        for (size_t i = 0; i < g_cont.numel(); ++i) {
+        const size_t g_count = g_cont.numel();
+        for (size_t i = 0; i < g_count; ++i) {
             size_t rem = i, offset = 0;
             for (size_t d = 0; d < rank; ++d) {
                 const size_t coord = rem / src_stride[d];
@@ -1125,6 +1127,457 @@ template <typename dtype> Tensor<dtype> min(const Tensor<dtype>& tensor, size_t 
         out = detail::min(out, tensor.slice(dim, i, i + 1, 1));
     }
     return out.squeeze(dim);
+}
+
+namespace detail {
+
+template <typename dtype>
+Tensor<dtype> fused_softmax_backward(const Tensor<dtype>& grad, const Tensor<dtype>& y,
+                                     size_t axis) {
+    if (grad.ndim() != y.ndim() ||
+        !std::equal(grad.shape().begin(), grad.shape().end(), y.shape().begin())) {
+        throw std::invalid_argument{"softmax backward shapes must match"};
+    }
+    if (axis >= y.ndim()) {
+        throw std::out_of_range{"softmax axis is out of range"};
+    }
+
+    const size_t axis_size = y.shape()[axis];
+    size_t outer = 1;
+    for (size_t d = 0; d < axis; ++d) {
+        outer *= y.shape()[d];
+    }
+    size_t inner = 1;
+    for (size_t d = axis + 1; d < y.ndim(); ++d) {
+        inner *= y.shape()[d];
+    }
+
+    auto gc = grad.detach().contiguous();
+    auto yc = y.detach().contiguous();
+    auto out = Tensor<dtype>::uninitialized(y.shape());
+    const dtype* gp = gc.data();
+    const dtype* yp = yc.data();
+    dtype* op = out.data();
+
+    for (size_t o = 0; o < outer; ++o) {
+        for (size_t i = 0; i < inner; ++i) {
+            const size_t base = o * axis_size * inner + i;
+            const dtype* gr = gp + base;
+            const dtype* yr = yp + base;
+            dtype dot = dtype{0};
+            for (size_t k = 0; k < axis_size; ++k) {
+                dot += gr[k * inner] * yr[k * inner];
+            }
+            dtype* orow = op + base;
+            for (size_t k = 0; k < axis_size; ++k) {
+                orow[k * inner] = yr[k * inner] * (gr[k * inner] - dot);
+            }
+        }
+    }
+    return out;
+}
+
+template <typename dtype>
+Tensor<dtype> fused_relu_backward(const Tensor<dtype>& grad, const Tensor<dtype>& x) {
+    if (grad.ndim() != x.ndim() ||
+        !std::equal(grad.shape().begin(), grad.shape().end(), x.shape().begin())) {
+        throw std::invalid_argument{"relu backward shapes must match"};
+    }
+
+    auto gc = grad.detach().contiguous();
+    auto xc = x.detach().contiguous();
+    auto out = Tensor<dtype>::uninitialized(x.shape());
+    const size_t count = x.numel();
+    const dtype* gp = gc.data();
+    const dtype* xp = xc.data();
+    dtype* op = out.data();
+    for (size_t i = 0; i < count; ++i) {
+        op[i] = xp[i] > dtype{0} ? gp[i] : dtype{0};
+    }
+    return out;
+}
+
+template <typename dtype>
+Tensor<dtype> fused_gelu_backward(const Tensor<dtype>& grad, const Tensor<dtype>& x) {
+    if (grad.ndim() != x.ndim() ||
+        !std::equal(grad.shape().begin(), grad.shape().end(), x.shape().begin())) {
+        throw std::invalid_argument{"gelu backward shapes must match"};
+    }
+
+    auto gc = grad.detach().contiguous();
+    auto xc = x.detach().contiguous();
+    auto out = Tensor<dtype>::uninitialized(x.shape());
+    const size_t count = x.numel();
+    const dtype scale = static_cast<dtype>(0.79788456080286541589);
+    const dtype coeff = static_cast<dtype>(0.044715);
+    const dtype* gp = gc.data();
+    const dtype* xp = xc.data();
+    dtype* op = out.data();
+    for (size_t i = 0; i < count; ++i) {
+        const dtype v = xp[i];
+        const dtype v2 = v * v;
+        const dtype u = scale * (v + coeff * v2 * v);
+        const dtype t = std::tanh(u);
+        const dtype derivative =
+            dtype{0.5} * (dtype{1} + t) +
+            dtype{0.5} * v * (dtype{1} - t * t) * scale *
+                (dtype{1} + dtype{3} * coeff * v2);
+        op[i] = gp[i] * derivative;
+    }
+    return out;
+}
+
+template <typename dtype>
+void add_bias_inplace(Tensor<dtype>& out, const Tensor<dtype>& bias) {
+    if (!out.is_contiguous()) {
+        out = out.contiguous();
+    }
+    const size_t D = out.shape().back();
+    if (bias.numel() == D) {
+        auto bc = bias.detach().contiguous();
+        const size_t rows = out.numel() / D;
+        const dtype* bp = bc.data();
+        dtype* op = out.data();
+        for (size_t r = 0; r < rows; ++r) {
+            dtype* row = op + r * D;
+            for (size_t i = 0; i < D; ++i) {
+                row[i] += bp[i];
+            }
+        }
+        return;
+    }
+    out += bias;
+}
+
+template <typename dtype>
+std::tuple<Tensor<dtype>, Tensor<dtype>, Tensor<dtype>>
+fused_layer_norm_backward(const Tensor<dtype>& grad, const Tensor<dtype>& x,
+                          const Tensor<dtype>& weight, const Tensor<dtype>& bias, dtype eps) {
+    if (x.ndim() == 0) {
+        throw std::invalid_argument{"layer_norm requires at least one dimension"};
+    }
+    const size_t D = x.shape()[x.ndim() - 1];
+    if (D == 0 || weight.ndim() != 1 || weight.shape()[0] != D || bias.ndim() != 1 ||
+        bias.shape()[0] != D) {
+        throw std::invalid_argument{"layer_norm shape mismatch"};
+    }
+    if (grad.ndim() != x.ndim() ||
+        !std::equal(grad.shape().begin(), grad.shape().end(), x.shape().begin())) {
+        throw std::invalid_argument{"layer_norm backward shapes must match"};
+    }
+
+    auto gc = grad.detach().contiguous();
+    auto xc = x.detach().contiguous();
+    auto wc = weight.detach().contiguous();
+    auto out_dx = Tensor<dtype>::uninitialized(x.shape());
+    auto out_dw = Tensor<dtype>::zeros(weight.shape());
+    auto out_db = Tensor<dtype>::zeros(bias.shape());
+
+    const size_t rows = x.numel() / D;
+    const dtype* gp = gc.data();
+    const dtype* xp = xc.data();
+    const dtype* wp = wc.data();
+    dtype* dxp = out_dx.data();
+    dtype* dwp = out_dw.data();
+    dtype* dbp = out_db.data();
+
+    for (size_t r = 0; r < rows; ++r) {
+        const dtype* xr = xp + r * D;
+        const dtype* gr = gp + r * D;
+        dtype* dxr = dxp + r * D;
+
+        dtype sum = dtype{0};
+        for (size_t i = 0; i < D; ++i) {
+            sum += xr[i];
+        }
+        const dtype mean = sum / static_cast<dtype>(D);
+
+        dtype var_sum = dtype{0};
+        for (size_t i = 0; i < D; ++i) {
+            const dtype centered = xr[i] - mean;
+            var_sum += centered * centered;
+        }
+        const dtype rstd = dtype{1} / std::sqrt(var_sum / static_cast<dtype>(D) + eps);
+
+        dtype sum_dxhat = dtype{0};
+        dtype sum_dxhat_xhat = dtype{0};
+        for (size_t i = 0; i < D; ++i) {
+            const dtype xhat = (xr[i] - mean) * rstd;
+            const dtype dy = gr[i];
+            const dtype dxhat = dy * wp[i];
+            sum_dxhat += dxhat;
+            sum_dxhat_xhat += dxhat * xhat;
+            dwp[i] += dy * xhat;
+            dbp[i] += dy;
+        }
+        for (size_t i = 0; i < D; ++i) {
+            const dtype xhat = (xr[i] - mean) * rstd;
+            const dtype dxhat = gr[i] * wp[i];
+            dxr[i] = rstd *
+                     (dxhat - (sum_dxhat + xhat * sum_dxhat_xhat) / static_cast<dtype>(D));
+        }
+    }
+
+    return {std::move(out_dx), std::move(out_dw), std::move(out_db)};
+}
+
+} // namespace detail
+
+namespace vjp {
+
+template <typename dtype>
+void gelu(const Tensor<dtype>& a, Tensor<dtype>& c) {
+    if (!a.is_tracked()) {
+        return;
+    }
+
+    Tensor<dtype> a2 = track(a);
+    record(c, [a2](Trace<dtype>* tr, size_t self_id) {
+        Tensor<dtype> tmp1 = track(tr->adjoint(self_id));
+        Tensor<dtype> tmp2 = track(tr->adjoint(a2));
+        if (Trace<dtype>::stack().empty()) {
+            auto dx = nanojax::detail::fused_gelu_backward(tmp1, a2);
+            accumulate(tr->adjoint(a2), tmp2, dx);
+        } else {
+            const dtype scale = static_cast<dtype>(0.79788456080286541589);
+            const dtype coeff = static_cast<dtype>(0.044715);
+            auto x2 = a2 * a2;
+            auto u = scale * (a2 + coeff * x2 * a2);
+            auto t = tanh(u);
+            auto derivative =
+                dtype{0.5} * (dtype{1} + t) +
+                dtype{0.5} * a2 * (dtype{1} - t * t) * scale *
+                    (dtype{1} + dtype{3} * coeff * x2);
+            accumulate(tr->adjoint(a2), tmp2, tmp1 * derivative);
+        }
+    });
+}
+
+template <typename dtype>
+void layer_norm(const Tensor<dtype>& x, const Tensor<dtype>& weight, const Tensor<dtype>& bias,
+                Tensor<dtype>& out, dtype eps) {
+    if (!x.is_tracked() && !weight.is_tracked() && !bias.is_tracked()) {
+        return;
+    }
+
+    Tensor<dtype> x2 = track(x);
+    Tensor<dtype> w2 = track(weight);
+    Tensor<dtype> b2 = track(bias);
+    record(out, [x2, w2, b2, eps](Trace<dtype>* tr, size_t self_id) {
+        Tensor<dtype> tmp1 = track(tr->adjoint(self_id));
+        Tensor<dtype> tmp_x = track(tr->adjoint(x2));
+        Tensor<dtype> tmp_w = track(tr->adjoint(w2));
+        Tensor<dtype> tmp_b = track(tr->adjoint(b2));
+
+        if (Trace<dtype>::stack().empty()) {
+            auto [dx, dw, db] =
+                nanojax::detail::fused_layer_norm_backward(tmp1, x2, w2, b2, eps);
+            accumulate(tr->adjoint(x2), tmp_x, dx);
+            accumulate(tr->adjoint(w2), tmp_w, dw);
+            accumulate(tr->adjoint(b2), tmp_b, db);
+        } else {
+            const size_t last = x2.ndim() - 1;
+            auto mu = nanojax::mean(x2, last).unsqueeze(last);
+            auto diff = x2 - mu;
+            auto var = nanojax::mean(diff * diff, last).unsqueeze(last);
+            auto inv = dtype{1} / nanojax::sqrt(var + eps);
+            auto xhat = diff * inv;
+
+            auto d_xhat = tmp1 * w2;
+            auto sum_dxhat = nanojax::sum(d_xhat, last).unsqueeze(last);
+            auto sum_dxhat_xhat = nanojax::sum(d_xhat * xhat, last).unsqueeze(last);
+            auto dx = inv *
+                      (d_xhat - (sum_dxhat + xhat * sum_dxhat_xhat) /
+                                    static_cast<dtype>(x2.shape()[last]));
+            auto dw = detail::unbroadcast(tmp1 * xhat, w2.shape());
+            auto db = detail::unbroadcast(tmp1, b2.shape());
+
+            accumulate(tr->adjoint(x2), tmp_x, dx);
+            accumulate(tr->adjoint(w2), tmp_w, dw);
+            accumulate(tr->adjoint(b2), tmp_b, db);
+        }
+    });
+}
+
+template <typename dtype>
+void softmax(const Tensor<dtype>& x, Tensor<dtype>& out, size_t axis) {
+    if (!x.is_tracked()) {
+        return;
+    }
+
+    Tensor<dtype> x2 = track(x);
+    for (Trace<dtype>* t : Trace<dtype>::stack()) {
+        t->attach(out);
+    }
+    Tensor<dtype> y = out;
+    record(out, [x2, y, axis](Trace<dtype>* tr, size_t self_id) {
+        Tensor<dtype> tmp1 = track(tr->adjoint(self_id));
+        Tensor<dtype> tmp2 = track(tr->adjoint(x2));
+        if (Trace<dtype>::stack().empty()) {
+            auto dx = nanojax::detail::fused_softmax_backward(tmp1, y, axis);
+            accumulate(tr->adjoint(x2), tmp2, dx);
+        } else {
+            auto dot = nanojax::sum(tmp1 * y, axis).unsqueeze(axis);
+            auto dx = y * (tmp1 - dot);
+            accumulate(tr->adjoint(x2), tmp2, dx);
+        }
+    });
+}
+
+template <typename dtype>
+void addmm(const Tensor<dtype>& bias, const Tensor<dtype>& x, const Tensor<dtype>& weight,
+           Tensor<dtype>& out) {
+    if (!bias.is_tracked() && !x.is_tracked() && !weight.is_tracked()) {
+        return;
+    }
+
+    Tensor<dtype> b2 = track(bias);
+    Tensor<dtype> x2 = track(x);
+    Tensor<dtype> w2 = track(weight);
+    record(out, [b2, x2, w2](Trace<dtype>* tr, size_t self_id) {
+        Tensor<dtype> tmp1 = track(tr->adjoint(self_id));
+        Tensor<dtype> tmp_b = track(tr->adjoint(b2));
+        Tensor<dtype> tmp_x = track(tr->adjoint(x2));
+        Tensor<dtype> tmp_w = track(tr->adjoint(w2));
+
+        if (Trace<dtype>::stack().empty()) {
+            auto gb = detail::unbroadcast(tmp1, b2.shape());
+            auto gx = nanojax::detail::matmul_transposed(tmp1, w2, false, true);
+            auto gw = detail::unbatch(
+                nanojax::detail::matmul_transposed(x2, tmp1, true, false), w2.shape());
+            accumulate(tr->adjoint(b2), tmp_b, gb);
+            accumulate(tr->adjoint(x2), tmp_x, gx);
+            accumulate(tr->adjoint(w2), tmp_w, gw);
+        } else {
+            auto gb = detail::unbroadcast(tmp1, b2.shape());
+            auto gx = nanojax::matmul(tmp1, detail::transpose_last_two(w2));
+            auto gw = detail::unbatch(
+                nanojax::matmul(detail::transpose_last_two(x2), tmp1), w2.shape());
+            accumulate(tr->adjoint(b2), tmp_b, gb);
+            accumulate(tr->adjoint(x2), tmp_x, gx);
+            accumulate(tr->adjoint(w2), tmp_w, gw);
+        }
+    });
+}
+
+} // namespace vjp
+
+template <typename dtype>
+Tensor<dtype> addmm(const Tensor<dtype>& bias, const Tensor<dtype>& x,
+                    const Tensor<dtype>& weight) {
+    if (x.ndim() < 2 || weight.ndim() != 2) {
+        return nanojax::matmul(x, weight) + bias;
+    }
+
+    auto out = nanojax::detail::matmul_transposed(x, weight, false, false);
+    nanojax::detail::add_bias_inplace(out, bias);
+    vjp::addmm(bias, x, weight, out);
+    return out;
+}
+
+template <typename dtype> Tensor<dtype> softmax(const Tensor<dtype>& x, size_t axis) {
+    if (axis >= x.ndim()) {
+        throw std::out_of_range{"softmax axis is out of range"};
+    }
+    const size_t axis_size = x.shape()[axis];
+    if (axis_size == 0) {
+        throw std::invalid_argument{"softmax requires a non-empty axis"};
+    }
+
+    size_t outer = 1;
+    for (size_t d = 0; d < axis; ++d) {
+        outer *= x.shape()[d];
+    }
+    size_t inner = 1;
+    for (size_t d = axis + 1; d < x.ndim(); ++d) {
+        inner *= x.shape()[d];
+    }
+
+    auto xc = x.detach().contiguous();
+    auto out = Tensor<dtype>::uninitialized(x.shape());
+    const dtype* xp = xc.data();
+    dtype* op = out.data();
+    for (size_t o = 0; o < outer; ++o) {
+        for (size_t i = 0; i < inner; ++i) {
+            const size_t base = o * axis_size * inner + i;
+            const dtype* xr = xp + base;
+            dtype* orow = op + base;
+            dtype maximum = xr[0];
+            for (size_t k = 1; k < axis_size; ++k) {
+                maximum = std::max(maximum, xr[k * inner]);
+            }
+            dtype sum = dtype{0};
+            for (size_t k = 0; k < axis_size; ++k) {
+                const dtype e = std::exp(xr[k * inner] - maximum);
+                orow[k * inner] = e;
+                sum += e;
+            }
+            const dtype inv = dtype{1} / sum;
+            for (size_t k = 0; k < axis_size; ++k) {
+                orow[k * inner] *= inv;
+            }
+        }
+    }
+
+    vjp::softmax(x, out, axis);
+    return out;
+}
+
+template <typename dtype> Tensor<dtype> gelu(const Tensor<dtype>& tensor) {
+    const dtype scale = static_cast<dtype>(0.79788456080286541589);
+    const dtype coeff = static_cast<dtype>(0.044715);
+    auto result = tensor.map([scale, coeff](dtype v) {
+        const dtype v2 = v * v;
+        const dtype u = scale * (v + coeff * v2 * v);
+        return dtype{0.5} * v * (dtype{1} + std::tanh(u));
+    });
+    vjp::gelu(tensor, result);
+    return result;
+}
+
+template <typename dtype>
+Tensor<dtype> layer_norm(const Tensor<dtype>& x, const Tensor<dtype>& weight,
+                         const Tensor<dtype>& bias, dtype eps) {
+    if (x.ndim() == 0) {
+        throw std::invalid_argument{"layer_norm requires at least one dimension"};
+    }
+    const size_t D = x.shape()[x.ndim() - 1];
+    if (D == 0 || weight.ndim() != 1 || weight.shape()[0] != D || bias.ndim() != 1 ||
+        bias.shape()[0] != D) {
+        throw std::invalid_argument{"layer_norm shape mismatch"};
+    }
+
+    auto xc = x.detach().contiguous();
+    auto wc = weight.detach().contiguous();
+    auto bc = bias.detach().contiguous();
+    auto out = Tensor<dtype>::uninitialized(x.shape());
+
+    const size_t rows = x.numel() / D;
+    const dtype* xp = xc.data();
+    const dtype* wp = wc.data();
+    const dtype* bp = bc.data();
+    dtype* op = out.data();
+    for (size_t r = 0; r < rows; ++r) {
+        const dtype* xr = xp + r * D;
+        dtype* orow = op + r * D;
+        dtype sum = dtype{0};
+        for (size_t i = 0; i < D; ++i) {
+            sum += xr[i];
+        }
+        const dtype mean = sum / static_cast<dtype>(D);
+        dtype var_sum = dtype{0};
+        for (size_t i = 0; i < D; ++i) {
+            const dtype centered = xr[i] - mean;
+            var_sum += centered * centered;
+        }
+        const dtype rstd = dtype{1} / std::sqrt(var_sum / static_cast<dtype>(D) + eps);
+        for (size_t i = 0; i < D; ++i) {
+            orow[i] = ((xr[i] - mean) * rstd) * wp[i] + bp[i];
+        }
+    }
+
+    vjp::layer_norm(x, weight, bias, out, eps);
+    return out;
 }
 
 } // namespace nanojax

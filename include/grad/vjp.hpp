@@ -12,6 +12,8 @@ namespace detail {
 template <typename dtype>
 Tensor<dtype> matmul_transposed(const Tensor<dtype>& lhs, const Tensor<dtype>& rhs, bool trans_lhs,
                                 bool trans_rhs);
+template <typename dtype>
+Tensor<dtype> fused_relu_backward(const Tensor<dtype>& grad, const Tensor<dtype>& x);
 }
 
 namespace vjp {
@@ -309,9 +311,14 @@ template <typename dtype> void relu(const Tensor<dtype>& a, Tensor<dtype>& c) {
     record(c, [a2](Trace<dtype>* tr, size_t self_id) {
         Tensor<dtype> tmp1 = track(tr->adjoint(self_id));
         Tensor<dtype> tmp2 = track(tr->adjoint(a2));
-        auto mask =
-            a2.detach().map([](dtype element) { return element > dtype{0} ? dtype{1} : dtype{0}; });
-        accumulate(tr->adjoint(a2), tmp2, tmp1 * mask);
+        if (Trace<dtype>::stack().empty()) {
+            auto dx = nanojax::detail::fused_relu_backward(tmp1, a2);
+            accumulate(tr->adjoint(a2), tmp2, dx);
+        } else {
+            auto mask = a2.detach().map(
+                [](dtype element) { return element > dtype{0} ? dtype{1} : dtype{0}; });
+            accumulate(tr->adjoint(a2), tmp2, tmp1 * mask);
+        }
     });
 }
 
@@ -523,13 +530,13 @@ void matmul(const Tensor<dtype>& a, const Tensor<dtype>& b, Tensor<dtype>& c) {
         Tensor<dtype> tmp2 = track(tr->adjoint(a2));
 
         if (Trace<dtype>::stack().empty()) {
-            auto ga = ::nanojax::detail::matmul_transposed(tmp1, b2, /*trans_lhs=*/false,
-                                                           /*trans_rhs=*/true);
+            auto ga = nanojax::detail::matmul_transposed(tmp1, b2, /*trans_lhs=*/false,
+                                                         /*trans_rhs=*/true);
             accumulate(tr->adjoint(a2), tmp2, detail::unbatch(ga, a2.shape()));
 
             tmp2 = track(tr->adjoint(b2));
-            auto gb = ::nanojax::detail::matmul_transposed(a2, tmp1, /*trans_lhs=*/true,
-                                                           /*trans_rhs=*/false);
+            auto gb = nanojax::detail::matmul_transposed(a2, tmp1, /*trans_lhs=*/true,
+                                                         /*trans_rhs=*/false);
             accumulate(tr->adjoint(b2), tmp2, detail::unbatch(gb, b2.shape()));
         } else {
             accumulate(tr->adjoint(a2), tmp2,

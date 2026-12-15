@@ -33,15 +33,12 @@ def selu(x: nj.Tensor, lam: float = 1.0507, alpha: float = 1.6733) -> nj.Tensor:
 
 
 def gelu(x: nj.Tensor) -> nj.Tensor:
-    scale = (2.0 / 3.141592653589793) ** 0.5
-    return 0.5 * x * (1.0 + tanh(scale * (x + 0.044715 * x.pow(3.0))))
+    return nj.gelu(x)
 
 
 def softmax(logits: nj.Tensor, axis: int = -1) -> nj.Tensor:
     axis = axis % logits.ndim
-    shifted = logits - logits.max().item()
-    exps = nj.exp(shifted)
-    return exps / exps.sum(axis).unsqueeze(axis)
+    return nj.softmax(logits, axis)
 
 
 class Sigmoid(Module):
